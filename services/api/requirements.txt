@@ -1,0 +1,9 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+python-multipart==0.0.20
+pydantic-settings==2.8.1
+redis==5.2.1
+Pillow>=10.4,<13
+imageio-ffmpeg>=0.5.1,<1
+a2wsgi>=1.10,<2

@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.local.example
+.venv/
+node_modules/
+.next/
+__pycache__/
+*.py[cod]
+data/
+local-ai/
+*.gguf
+
+cpu-test-downloads/
