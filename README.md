@@ -40,9 +40,9 @@ Open `http://localhost:3000`. Ensure `apps/web/.env.local` contains `AGENT_API_U
 
 ## Chat history
 
-The web app calls the backend through `apps/web/app/api/backend/[...path]/route.ts`, a same-origin Next.js route proxy. The proxy forwards `/api/backend/<path>` to `<AGENT_API_URL>/api/<path>`, keeps `AGENT_API_TOKEN` server-side, supports GET/POST/PATCH/DELETE, and streams media downloads while preserving HTTP Range headers. This route is required; without it, the dashboard displays `Not Found` when loading history/status. Conversations and messages are stored in the backend's `DATA_DIR/agent-jobs.sqlite3` database. The history is shared between browsers that connect to the same API instance. This starter has no user-account isolation; add authenticated user identities and per-user conversation ownership before opening it to multiple public users.
+The web app calls the backend through `apps/web/app/api/backend/[...path]/route.ts`, a same-origin Next.js route proxy. The proxy forwards `/api/backend/<path>` to `<AGENT_API_URL>/api/<path>`, keeps `AGENT_API_TOKEN` server-side, supports GET/POST/PATCH/DELETE, and streams media downloads while preserving HTTP Range headers. This route is required; without it, the dashboard displays `Not Found` when loading history/status. Conversations and messages are stored in the backend database. The history is shared between browsers that connect to the same API instance. This starter has no user-account isolation; add authenticated user identities and per-user conversation ownership before opening it to multiple public users.
 
-SQLite is intended for one self-hosted API instance. Move conversation/job persistence to PostgreSQL before running multiple API replicas or a multi-user production deployment. Back up the `data` directory.
+Without `DATABASE_URL`, the API uses `DATA_DIR/agent-jobs.sqlite3` (SQLite). When `DATABASE_URL` is set, the API uses PostgreSQL. For Vercel, connect a hosted PostgreSQL integration such as Neon to the **FastAPI backend project** and use its `DATABASE_URL`; do not copy the local `localhost:5432` URL into Vercel or put database credentials in the frontend project. PostgreSQL persists conversation/job records only: uploads and generated files still use local disk and need persistent/object storage before serverless media use.
 
 ## Coding mode
 
@@ -133,11 +133,13 @@ Recognized CPU prompt controls include subject presets (Hanuman, robot/person, l
    - `AGENT_API_URL=https://YOUR-API-DOMAIN.example.com`
    - `AGENT_API_TOKEN=<long random token matching API_AUTH_TOKEN>`
    - These are server-side environment variables; do not prefix them with `NEXT_PUBLIC_`.
-5. On the self-hosted API server set `APP_ENV=production` and `API_AUTH_TOKEN` to the same value.
+5. On the API server set `APP_ENV=production` and `API_AUTH_TOKEN` to the same value.
 6. Put FastAPI behind HTTPS and a firewall or secure tunnel. Do not publicly expose ports 8080 (LLM), 8188 (ComfyUI), Redis or the database.
 7. Redeploy Vercel after changing environment variables.
 
-Do not point `AGENT_API_URL` to localhost in production. Vercel Functions cannot access your home computer's localhost. Your API host must be reachable from Vercel over HTTPS. Vercel handles the dashboard only; it does not run GPU inference.
+Do not point `AGENT_API_URL` to localhost in production. Vercel Functions cannot access your home computer's localhost. Your API host must be reachable from Vercel over HTTPS.
+
+The FastAPI code can also be deployed as a separate Vercel Python project with Root Directory `services/api`; set `DATABASE_URL` from a Neon integration on that project. This connects the API database, but does not make local model servers or local upload/generated-file paths persistent. The current in-process CPU/FFmpeg and hosted-generation workers are not a production serverless media queue; keep image/video generation disabled until durable storage/jobs and user authentication are configured.
 
 ## Uploads and downloads
 

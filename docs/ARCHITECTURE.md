@@ -9,7 +9,7 @@ Next.js dashboard on Vercel
   | same-origin Route Handler proxy; server-side bearer token
   v
 FastAPI on your own HTTPS API server
-  |---- SQLite now / PostgreSQL later: conversations, messages, jobs, generation history
+  |---- SQLite locally, or PostgreSQL via DATABASE_URL: conversations, messages, jobs, generation history
   |---- Local LLM endpoint (llama.cpp)
   |---- ComfyUI adapter: prompt submit, history polling, output proxy
   |---- OpenAI Images API: hosted image generation/editing (optional)
@@ -23,7 +23,7 @@ Private GPU server / worker network
   |---- Blender + FFmpeg post-production (next stage)
 ```
 
-Vercel hosts the dashboard and a small JSON/server-side proxy. It does not run model inference or long video renders. The self-hosted API reaches ComfyUI through a private network. The browser never receives the backend bearer token. Uploads larger than the Vercel function body limit should use secured direct-to-storage uploads.
+Vercel hosts the dashboard and a small JSON/server-side proxy. The FastAPI service can be deployed as a separate Vercel Python project, with a Neon-provided `DATABASE_URL` for persistent conversation/job rows. The Next.js frontend project does not consume that database variable. Do not use a local `localhost` database URL in Vercel. The current API still writes uploads and generated assets to local disk and uses in-process background workers; database connection alone does not make media storage or rendering serverless-safe. The self-hosted API reaches ComfyUI through a private network. The browser never receives the backend bearer token. Uploads larger than the Vercel function body limit should use secured direct-to-storage uploads.
 
 Hosted provider keys belong only in the FastAPI server environment. OpenAI image requests use the Images API; Gemini video requests use the Interactions API and are saved to the backend's generated-assets directory. Gemini video clips are at most 15 seconds per provider request; longer jobs use multiple separately billed generations and FFmpeg assembly.
 

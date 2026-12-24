@@ -1,8 +1,4 @@
-"""SQLite persistence for generation jobs and ChatGPT-style conversations.
-
-SQLite is suitable for one self-hosted API instance. For multi-instance production,
-move this store to PostgreSQL before horizontal scaling.
-"""
+"""SQLite persistence locally, or PostgreSQL when DATABASE_URL is configured."""
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -15,47 +11,76 @@ _lock = Lock()
 _DB_PATH = settings.absolute_data_dir / "agent-jobs.sqlite3"
 
 
+class _PostgresConnection:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, query: str, parameters=()):
+        return self._connection.execute(query.replace("?", "%s"), parameters)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _initialize_schema(connection, postgres: bool) -> None:
+    if not postgres:
+        connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS conversations (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at)")
+    if not postgres:
+        connection.execute("PRAGMA foreign_keys=ON")
+
+
 @contextmanager
 def _database():
+    database_url = settings.database_url.strip()
+    if database_url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        connection = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10)
+        adapter = _PostgresConnection(connection)
+        try:
+            with connection:
+                _initialize_schema(adapter, postgres=True)
+                yield adapter
+        finally:
+            connection.close()
+        return
+
     _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(_DB_PATH, timeout=20)
     connection.row_factory = sqlite3.Row
     try:
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS jobs (
-                id TEXT PRIMARY KEY,
-                payload TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS conversations (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS messages (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL,
-                payload TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            )
-        """)
-        connection.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at)")
-        connection.execute("CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at)")
-        connection.execute("PRAGMA foreign_keys=ON")
         with connection:
+            _initialize_schema(connection, postgres=False)
             yield connection
     finally:
         connection.close()

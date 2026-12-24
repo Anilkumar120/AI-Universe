@@ -46,6 +46,8 @@ The value must be the public HTTPS URL where the cPanel Python app is mounted. D
 
 Before public multi-user use, add user login and per-user ownership checks for conversations, jobs, uploads and generated assets. The starter currently uses a single shared API bearer token and a shared database, so it is appropriate for private testing, not an unrestricted public SaaS.
 
+For a Vercel-hosted FastAPI option, create a separate Vercel project from the same GitHub repository with Root Directory `services/api`. Connect a PostgreSQL integration such as Neon to that API project and let it provide `DATABASE_URL`; the API uses SQLite only when `DATABASE_URL` is empty. The frontend Vercel project still needs the API project's HTTPS URL and matching bearer token. Do not use the local Docker URL (`localhost:5432`) in Vercel. Uploads/generated assets remain local and background rendering is in-process, so this database setup does not by itself enable persistent serverless media generation.
+
 
 ## v0.9.0 Media duration, audio and quality options
 

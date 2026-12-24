@@ -1,7 +1,12 @@
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+API_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = (
+    API_ROOT.parents[1]
+    if API_ROOT.name == "api" and API_ROOT.parent.name == "services"
+    else API_ROOT
+)
 ENV_FILE = PROJECT_ROOT / ".env"
 
 
@@ -11,6 +16,7 @@ class Settings(BaseSettings):
     local_llm_base_url: str = ""
     local_llm_model: str = ""
     local_llm_api_key: str = "not-needed"
+    database_url: str = ""
     upload_dir: str = "data/uploads"
     data_dir: str = "data"
     max_upload_mb: int = 50

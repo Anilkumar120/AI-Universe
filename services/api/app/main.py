@@ -1,6 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 from io import BytesIO
+import os
 import secrets
 import mimetypes
 import re
@@ -26,7 +27,7 @@ app.add_middleware(
 async def require_api_token(authorization: str | None = Header(default=None)):
     expected = settings.api_auth_token.strip()
     if not expected:
-        if settings.app_env.lower() == "production":
+        if settings.app_env.lower() == "production" or os.environ.get("VERCEL") == "1":
             raise HTTPException(status_code=503, detail="API_AUTH_TOKEN must be configured in production.")
         return
     scheme, _, supplied = (authorization or "").partition(" ")
