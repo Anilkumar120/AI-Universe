@@ -12,6 +12,8 @@ type PlatformPreset = "general" | "youtube" | "youtube-shorts" | "instagram-reel
 type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5" | "4:3";
 type QualityPreset = "sd" | "hd" | "full-hd" | "hdr-style";
 type ApiStatus = { configured?: boolean; reachable?: boolean; configured_model?: string; message?: string };
+type UserSession = { id: string; email: string; name: string };
+type DailyUsage = { used: number; limit: number; remaining: number; date: string };
 type Capabilities = { engine?: string; engine_mode?: string; cpu_enabled?: boolean; reachable?: boolean; providers?: { openai_images?: boolean; gemini_video?: boolean }; modes?: Record<string, { workflow_configured?: boolean; cpu_ready?: boolean; hosted_ready?: boolean; ready?: boolean }>; note?: string };
 type GeneratedAsset = { media_type: string; filename: string; asset_path?: string; subfolder?: string; type?: string };
 type Job = { id: string; kind: string; status: string; prompt: string; progress?: number; error?: string | null; queue_number?: number | null; engine?: string; result?: { assets?: GeneratedAsset[]; prompt_id?: string; engine?: string; note?: string } | null };
@@ -186,6 +188,10 @@ function MessageView({ message, onRefreshJob, scenePrompt, referenceImageUrl, on
   </article>;
 }
 export default function Home() {
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [dailyUsage, setDailyUsage] = useState<DailyUsage | null>(null);
   const [prompt, setPrompt] = useState("");
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -224,6 +230,28 @@ export default function Home() {
     }
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const authFailure = new URLSearchParams(window.location.search).get("authError");
+    if (authFailure) {
+      const message = authFailure === "not-configured"
+        ? "Google sign-in is not configured. Add the OAuth client credentials and auth secrets to the Vercel projects."
+        : "Google sign-in could not be completed. Please try again.";
+      setAuthError(message);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    void fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const payload = await response.json() as { user?: UserSession | null };
+        return payload.user || null;
+      })
+      .then((session) => { if (active) setUser(session); })
+      .catch(() => { if (active) setAuthError("Could not verify your sign-in. Please refresh and try again."); })
+      .finally(() => { if (active) setAuthChecking(false); });
+    return () => { active = false; };
+  }, []);
+
   const api = useCallback(async <T,>(path: string, init?: RequestInit) => readResponse<T>(await fetch(`/api/backend/${path}`, { cache: "no-store", ...init })), []);
   const refreshStatus = useCallback(async () => {
     const [agent, generation] = await Promise.allSettled([api<ApiStatus>("agent/status"), api<Capabilities>("generation/capabilities")]);
@@ -247,9 +275,12 @@ export default function Home() {
   }, [api]);
 
   useEffect(() => {
+    if (!user) return;
     void refreshStatus();
     void (async () => {
       try {
+        const usage = await api<DailyUsage>("agent/usage");
+        setDailyUsage(usage);
         const data = await api<{ items: Conversation[] }>("conversations");
         setConversations(data.items || []);
         if (data.items?.length) {
@@ -283,7 +314,7 @@ export default function Home() {
         if (!message.startsWith("AI backend is not connected.")) setError(message);
       }
     })();
-  }, [api, loadConversation, refreshStatus]);
+  }, [api, loadConversation, refreshStatus, user]);
 
   useEffect(() => {
     if (!qualityChosenByUser.current && (capabilities?.providers?.openai_images || capabilities?.providers?.gemini_video)) {
@@ -468,6 +499,7 @@ export default function Home() {
         const data = await api<{ reply: string; model?: string }>("agent/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: cleanPrompt, mode: target === "code" ? "code" : "chat", history: previousHistory }) });
         const assistantMessage = await saveMessage(conversationId, { role: "assistant", content: data.reply, mode: target, model: data.model });
         setMessages((current) => [...current, assistantMessage]);
+        setDailyUsage(await api<DailyUsage>("agent/usage"));
       }
       await refreshConversations(); setReferenceFile(null); setAudioFile(null);
       setGenerationMode(isVideoRequest ? "text-to-video" : "text-to-image");
@@ -518,6 +550,33 @@ export default function Home() {
     setPrompt(starter.prompt);
   }
 
+  async function signOut() {
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Sign-out request failed.");
+      setUser(null);
+      setMessages([]);
+      setConversations([]);
+      setActiveConversationId(null);
+      setDailyUsage(null);
+    } catch {
+      setError("Could not sign out. Please try again.");
+    }
+  }
+
+  if (authChecking) return <main className="authGate"><section className="authCard"><span className="brandIcon">✦</span><h1>AI Creator Studio</h1><p>Checking your account…</p></section></main>;
+  if (!user) return <main className="authGate">
+    <section className="authCard">
+      <span className="brandIcon">✦</span>
+      <span className="studioEyebrow">AI CREATOR STUDIO</span>
+      <h1>Your ideas, your private workspace.</h1>
+      <p>Sign in with Google to keep your conversations and creations private to your account.</p>
+      {authError && <p className="authError">{authError}</p>}
+      <a className="googleSignIn" href="/api/auth/google/start"><span aria-hidden="true">G</span> Continue with Google</a>
+      <small>Chat and coding include a limit of five requests per account each day.</small>
+    </section>
+  </main>;
+
   return <main className="appShell">
     <aside className={`sidebar ${historyOpen ? "sidebarOpen" : ""}`}>
       <div className="sideBrand"><span className="brandIcon">✦</span><div><b>AI CREATOR STUDIO</b><small>CREATE · EDIT · CODE</small></div></div>
@@ -534,7 +593,7 @@ export default function Home() {
     </aside>
 
     <section className="mainPanel">
-      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || "Local AI"}</span></div></header>
+      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || "Local AI"}</span>{dailyUsage && <span className="usageIndicator">{dailyUsage.remaining}/{dailyUsage.limit} chat requests left today</span>}<span className="accountEmail">{user.email}</span><button className="signOutButton" type="button" onClick={() => void signOut()}>Sign out</button></div></header>
 
       <div className="conversationScroll">
         {messages.length === 0 ? <div className="welcome">

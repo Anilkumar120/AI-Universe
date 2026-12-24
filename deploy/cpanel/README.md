@@ -41,10 +41,16 @@ Deploy only `apps/web` to Vercel (Root Directory: `apps/web`). Add server-side e
 
 - `AGENT_API_URL=https://your-cpanel-domain.example.com/<python-app-mount-path>`
 - `AGENT_API_TOKEN=<same value as API_AUTH_TOKEN>`
+- `APP_URL=https://your-frontend-domain.example.com`
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from your Google OAuth client
+- `AUTH_SESSION_SECRET` (at least 32 random bytes)
+- `AUTH_SHARED_SECRET` (the same value configured in the API environment)
 
 The value must be the public HTTPS URL where the cPanel Python app is mounted. Do not use `127.0.0.1` or `localhost` in Vercel settings. Redeploy after changing environment variables.
 
-Before public multi-user use, add user login and per-user ownership checks for conversations, jobs, uploads and generated assets. The starter currently uses a single shared API bearer token and a shared database, so it is appropriate for private testing, not an unrestricted public SaaS.
+On the API host, also configure `AUTH_SHARED_SECRET` and `DAILY_CHAT_LIMIT=5`. Register `https://your-frontend-domain.example.com/api/auth/google/callback` as an authorized Google OAuth redirect URI.
+
+For multi-user access, configure Google OAuth on the frontend and the same random `AUTH_SHARED_SECRET` in the frontend and API environments. Also set `AUTH_SESSION_SECRET` (at least 32 random bytes) on the frontend, `DAILY_CHAT_LIMIT=5` on the API, and add the exact frontend callback URL to the Google OAuth client. The app verifies the user session at the Next.js proxy and scopes conversations, jobs, uploads and generated asset routes to that account. The frontend keeps the API bearer token server-side.
 
 For a Vercel-hosted FastAPI option, create a separate Vercel project from the same GitHub repository with Root Directory `services/api`. Connect a PostgreSQL integration such as Neon to that API project and let it provide `DATABASE_URL`; the API uses SQLite only when `DATABASE_URL` is empty. The frontend Vercel project still needs the API project's HTTPS URL and matching bearer token. Do not use the local Docker URL (`localhost:5432`) in Vercel. Uploads/generated assets remain local and background rendering is in-process, so this database setup does not by itself enable persistent serverless media generation.
 

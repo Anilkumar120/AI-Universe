@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { sessionFromRequest, signProxyIdentity } from "@/lib/auth";
 
 /**
  * Same-origin proxy for the private FastAPI service.
@@ -58,6 +59,8 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
   const backendPath = pathSegments.map((part) => encodeURIComponent(part)).join("/");
   const incomingUrl = new URL(request.url);
   const upstreamUrl = `${baseUrl}/api/${backendPath}${incomingUrl.search}`;
+  const isPublicRead = request.method === "GET"
+    && (backendPath === "agent/status" || backendPath === "generation/capabilities");
 
   const headers = new Headers();
   const contentType = request.headers.get("content-type");
@@ -69,6 +72,18 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
 
   const apiToken = process.env.AGENT_API_TOKEN?.trim();
   if (apiToken) headers.set("authorization", `Bearer ${apiToken}`);
+  if (!isPublicRead) {
+    const user = await sessionFromRequest(request);
+    if (!user) return jsonError("Sign in with Google to access your account.", 401);
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    try {
+      headers.set("X-User-Id", user.id);
+      headers.set("X-User-Timestamp", timestamp);
+      headers.set("X-User-Signature", signProxyIdentity(user.id, timestamp));
+    } catch {
+      return jsonError("User authentication is not configured on the web service.", 503);
+    }
+  }
 
   let body: ArrayBuffer | undefined;
   if (request.method !== "GET" && request.method !== "HEAD") {

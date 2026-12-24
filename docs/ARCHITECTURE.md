@@ -25,6 +25,18 @@ Private GPU server / worker network
 
 Vercel hosts the dashboard and a small JSON/server-side proxy. The FastAPI service can be deployed as a separate Vercel Python project, with a Neon-provided `DATABASE_URL` for persistent conversation/job rows. The Next.js frontend project does not consume that database variable. Do not use a local `localhost` database URL in Vercel. The current API still writes uploads and generated assets to local disk and uses in-process background workers; database connection alone does not make media storage or rendering serverless-safe. The self-hosted API reaches ComfyUI through a private network. The browser never receives the backend bearer token. Uploads larger than the Vercel function body limit should use secured direct-to-storage uploads.
 
+## Google sign-in and account isolation
+
+The Next.js app performs Google OAuth with state and nonce validation, verifies Google's signed ID token, and issues an HTTP-only eight-hour session cookie. The browser never supplies a trusted user ID: the web proxy validates the session and signs a short-lived user identity for FastAPI using `AUTH_SHARED_SECRET`. Configure the exact same random secret in the frontend and API Vercel projects. FastAPI checks the service bearer token and signed user identity; conversation history, jobs and uploaded-file access are owner-scoped in PostgreSQL. Chat and coding requests share an atomic limit of five per account per UTC day (`DAILY_CHAT_LIMIT`, default `5`); image/video requests are not included.
+
+Configure these production variables:
+
+- Frontend Vercel project: `APP_URL=https://ai-universe-zeta.vercel.app`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_SESSION_SECRET` (at least 32 random bytes), and `AUTH_SHARED_SECRET`.
+- API Vercel project: the same `AUTH_SHARED_SECRET`, plus `DAILY_CHAT_LIMIT=5`. Keep the existing `API_AUTH_TOKEN`, `AGENT_API_URL`, `AGENT_API_TOKEN`, and database variables.
+- In Google Cloud OAuth settings, add `https://ai-universe-zeta.vercel.app/api/auth/google/callback` as an authorized redirect URI. Never paste OAuth credentials into chat or client-side variables.
+
+To connect a local language model, use a protected HTTPS tunnel with an authentication key configured on both the tunnel and model server. Set FastAPI's `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, and `LOCAL_LLM_API_KEY` to the tunnel endpoint and key. Do not expose port 8080 directly or use a public tunnel without access controls; the local machine and model server must remain online for the Vercel API to reach them.
+
 Hosted provider keys belong only in the FastAPI server environment. OpenAI image requests use the Images API; Gemini video requests use the Interactions API and are saved to the backend's generated-assets directory. Gemini video clips are at most 15 seconds per provider request; longer jobs use multiple separately billed generations and FFmpeg assembly.
 
 

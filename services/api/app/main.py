@@ -5,6 +5,8 @@ import os
 import secrets
 import mimetypes
 import re
+import hmac
+import time
 import httpx
 from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Depends, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +16,11 @@ from .config import settings
 from .schemas import (ChatRequest, JobRequest, ConversationCreate, ConversationMessageCreate, ConversationMessageUpdate)
 from .agent import chat, _model_ids
 from .generation import generation_capabilities, submit_generation_job, refresh_comfyui_job, open_comfyui_asset
-from .store import (create_job, list_jobs, get_job, update_job, create_conversation, list_conversations, get_conversation, create_message, update_message, delete_conversation)
+from .store import (
+    chat_usage, consume_chat_request, create_conversation, create_job, create_message,
+    delete_conversation, get_conversation, get_job, list_conversations, list_jobs,
+    register_upload, update_message, user_owns_upload,
+)
 
 app = FastAPI(title="Super-Fast AI Agent API", version="0.9.1")
 origins = [x.strip() for x in settings.cors_origins.split(",") if x.strip()]
@@ -33,6 +39,30 @@ async def require_api_token(authorization: str | None = Header(default=None)):
     scheme, _, supplied = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not secrets.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing API bearer token.")
+
+
+async def require_user(
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    x_user_timestamp: str | None = Header(default=None, alias="X-User-Timestamp"),
+    x_user_signature: str | None = Header(default=None, alias="X-User-Signature"),
+) -> str:
+    secret = settings.auth_shared_secret.strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="User authentication is not configured.")
+    if not x_user_id or not re.fullmatch(r"[A-Za-z0-9._:-]{1,255}", x_user_id):
+        raise HTTPException(status_code=401, detail="A valid signed user identity is required.")
+    try:
+        timestamp = int(x_user_timestamp or "")
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid user identity timestamp.")
+    if abs(int(time.time()) - timestamp) > 60:
+        raise HTTPException(status_code=401, detail="User identity timestamp has expired.")
+    expected = hmac.new(
+        secret.encode(), f"{x_user_id}:{timestamp}".encode(), "sha256"
+    ).hexdigest()
+    if not x_user_signature or not secrets.compare_digest(x_user_signature, expected):
+        raise HTTPException(status_code=401, detail="Invalid signed user identity.")
+    return x_user_id
 
 
 @app.get("/", tags=["system"], summary="API overview")
@@ -116,7 +146,13 @@ async def generation_status():
 
 
 @app.post("/api/agent/chat", tags=["agent"], dependencies=[Depends(require_api_token)])
-async def agent_chat(body: ChatRequest):
+async def agent_chat(body: ChatRequest, user_id: str = Depends(require_user)):
+    used = consume_chat_request(user_id, settings.daily_chat_limit)
+    if used is None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily chat and coding limit reached ({settings.daily_chat_limit} requests). Try again after UTC midnight.",
+        )
     try:
         result = await chat(body.message, mode=body.mode, history=[turn.model_dump() for turn in body.history])
         return result if isinstance(result, dict) and "reply" in result else {"reply": str(result)}
@@ -125,42 +161,56 @@ async def agent_chat(body: ChatRequest):
             "error": type(exc).__name__, "reason": str(exc)[:1500]}) from exc
 
 
+@app.get("/api/agent/usage", dependencies=[Depends(require_api_token)])
+async def agent_usage(user_id: str = Depends(require_user)):
+    return chat_usage(user_id, settings.daily_chat_limit)
+
+
 @app.post("/api/jobs", dependencies=[Depends(require_api_token)])
-async def new_job(body: JobRequest):
+async def new_job(body: JobRequest, user_id: str = Depends(require_user)):
     if body.kind not in {"image", "video", "cartoon"}:
         raise HTTPException(status_code=422, detail="This generation endpoint currently accepts image, video, or cartoon jobs.")
-    job = create_job(body.kind, body.prompt)
+    if body.input_asset_id and not user_owns_upload(body.input_asset_id, user_id):
+        raise HTTPException(status_code=404, detail="Uploaded reference media not found.")
+    if body.audio_asset_id and not user_owns_upload(body.audio_asset_id, user_id):
+        raise HTTPException(status_code=404, detail="Uploaded soundtrack not found.")
+    job = create_job(body.kind, body.prompt, user_id)
     result = await submit_generation_job(job, body.model_dump())
     return result
 
 
 @app.get("/api/jobs", dependencies=[Depends(require_api_token)])
-async def jobs():
-    return {"items": list_jobs()}
+async def jobs(user_id: str = Depends(require_user)):
+    return {"items": list_jobs(user_id)}
 
 
 @app.get("/api/conversations", dependencies=[Depends(require_api_token)])
-async def conversations():
-    return {"items": list_conversations()}
+async def conversations(user_id: str = Depends(require_user)):
+    return {"items": list_conversations(user_id)}
 
 
 @app.post("/api/conversations", dependencies=[Depends(require_api_token)])
-async def new_conversation(body: ConversationCreate):
-    return create_conversation(body.title)
+async def new_conversation(body: ConversationCreate, user_id: str = Depends(require_user)):
+    return create_conversation(user_id, body.title)
 
 
 @app.get("/api/conversations/{conversation_id}", dependencies=[Depends(require_api_token)])
-async def conversation_detail(conversation_id: str):
-    result = get_conversation(conversation_id)
+async def conversation_detail(conversation_id: str, user_id: str = Depends(require_user)):
+    result = get_conversation(conversation_id, user_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return result
 
 
 @app.post("/api/conversations/{conversation_id}/messages", dependencies=[Depends(require_api_token)])
-async def conversation_add_message(conversation_id: str, body: ConversationMessageCreate):
+async def conversation_add_message(conversation_id: str, body: ConversationMessageCreate, user_id: str = Depends(require_user)):
+    for asset_id in (body.reference_asset_id, body.audio_asset_id):
+        if asset_id and not user_owns_upload(asset_id, user_id):
+            raise HTTPException(status_code=404, detail="Uploaded media not found.")
+    if body.job_id and not get_job(body.job_id, user_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
     message = create_message(
-        conversation_id, body.role, body.content, mode=body.mode,
+        conversation_id, user_id, body.role, body.content, mode=body.mode,
         job_id=body.job_id, status=body.status, model=body.model,
         reference_asset_id=body.reference_asset_id, audio_asset_id=body.audio_asset_id,
     )
@@ -170,31 +220,31 @@ async def conversation_add_message(conversation_id: str, body: ConversationMessa
 
 
 @app.patch("/api/conversations/{conversation_id}/messages/{message_id}", dependencies=[Depends(require_api_token)])
-async def conversation_update_message(conversation_id: str, message_id: str, body: ConversationMessageUpdate):
-    message = update_message(conversation_id, message_id, **body.model_dump(exclude_unset=True))
+async def conversation_update_message(conversation_id: str, message_id: str, body: ConversationMessageUpdate, user_id: str = Depends(require_user)):
+    message = update_message(conversation_id, message_id, user_id, **body.model_dump(exclude_unset=True))
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")
     return message
 
 
 @app.delete("/api/conversations/{conversation_id}", dependencies=[Depends(require_api_token)])
-async def conversation_remove(conversation_id: str):
-    if not delete_conversation(conversation_id):
+async def conversation_remove(conversation_id: str, user_id: str = Depends(require_user)):
+    if not delete_conversation(conversation_id, user_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
     return {"deleted": True, "id": conversation_id}
 
 
 @app.get("/api/jobs/{job_id}", dependencies=[Depends(require_api_token)])
-async def job_status(job_id: str):
-    job = get_job(job_id)
+async def job_status(job_id: str, user_id: str = Depends(require_user)):
+    job = get_job(job_id, user_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return await refresh_comfyui_job(job)
 
 
 @app.get("/api/jobs/{job_id}/assets/{asset_index}", dependencies=[Depends(require_api_token)])
-async def job_asset(job_id: str, asset_index: int, request: Request, download: bool = Query(default=False)):
-    job = get_job(job_id)
+async def job_asset(job_id: str, asset_index: int, request: Request, download: bool = Query(default=False), user_id: str = Depends(require_user)):
+    job = get_job(job_id, user_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     assets = (job.get("result") or {}).get("assets") or []
@@ -303,7 +353,7 @@ except ImportError:
 
 
 @app.post("/api/uploads", dependencies=[Depends(require_api_token)])
-async def upload(file: UploadFile = File(...)):
+async def upload(file: UploadFile = File(...), user_id: str = Depends(require_user)):
     original_name = Path(file.filename or "upload").name
     source_suffix = Path(original_name).suffix.lower()
     is_image = source_suffix in RASTER_IMAGE_SUFFIXES
@@ -354,20 +404,28 @@ async def upload(file: UploadFile = File(...)):
     folder.mkdir(parents=True, exist_ok=True)
     safe_name = f"{uuid4().hex}{suffix}"
     (folder / safe_name).write_bytes(content)
+    content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    try:
+        register_upload(safe_name, user_id, content_type)
+    except Exception:
+        (folder / safe_name).unlink(missing_ok=True)
+        raise
     return {
         "id": safe_name,
         "filename": original_name,
         "size": len(content),
         "status": "stored",
         "normalized": bool(is_image),
-        "content_type": mimetypes.guess_type(safe_name)[0] or "application/octet-stream",
+        "content_type": content_type,
     }
 
 
 @app.get("/api/uploads/{file_id}", dependencies=[Depends(require_api_token)])
-async def uploaded_asset(file_id: str, request: Request, download: bool = Query(default=False)):
+async def uploaded_asset(file_id: str, request: Request, download: bool = Query(default=False), user_id: str = Depends(require_user)):
     # Only serve application-generated UUID filenames; never accept arbitrary paths.
     if not re.fullmatch(r"[a-f0-9]{32}\.(png|jpg|jpeg|webp|mp4|mov|webm|wav|mp3|m4a|ogg|flac|pdf|txt)", file_id):
+        raise HTTPException(status_code=404, detail="Uploaded media not found.")
+    if not user_owns_upload(file_id, user_id):
         raise HTTPException(status_code=404, detail="Uploaded media not found.")
     folder = settings.absolute_upload_dir.resolve()
     file_path = (folder / file_id).resolve()
