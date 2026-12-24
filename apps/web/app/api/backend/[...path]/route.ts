@@ -39,8 +39,8 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
   const baseUrl = getBackendBaseUrl();
   if (!baseUrl) {
     return jsonError(
-      "AGENT_API_URL is not configured. Set it in the Vercel server environment and redeploy.",
-      500,
+      "AI backend is not connected. Configure a public FastAPI URL as AGENT_API_URL in Vercel.",
+      503,
     );
   }
 

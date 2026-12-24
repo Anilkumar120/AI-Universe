@@ -278,7 +278,10 @@ export default function Home() {
             }
           } catch { /* Older job history is optional; the new chat screen can still be used. */ }
         }
-      } catch (e) { setError(e instanceof Error ? e.message : "Could not load chat history."); }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "Could not load chat history.";
+        if (!message.startsWith("AI backend is not connected.")) setError(message);
+      }
     })();
   }, [api, loadConversation, refreshStatus]);
 
@@ -493,9 +496,11 @@ export default function Home() {
 
   const agentReady = !!agentStatus?.reachable;
   const rendererReady = !!capabilities?.reachable;
-  const mediaStatusLabel = capabilities?.engine_mode === "cpu" ? "Procedural preview only" : rendererReady ? "Media engine ready" : "AI media setup needed";
+  const mediaStatusLabel = !agentStatus ? "Backend not connected" : capabilities?.engine_mode === "cpu" ? "Procedural preview only" : rendererReady ? "Media engine ready" : "AI media setup needed";
   const mediaStatusReady = rendererReady && capabilities?.engine_mode !== "cpu";
-  const mediaStatusDetail = capabilities?.engine_mode === "cpu"
+  const mediaStatusDetail = !agentStatus
+    ? "Chat, history and media need a public FastAPI backend configured with AGENT_API_URL in Vercel."
+    : capabilities?.engine_mode === "cpu"
     ? "CPU output is a low-fidelity motion preview."
     : capabilities?.providers?.openai_images || capabilities?.providers?.gemini_video
       ? "Hosted AI media is connected."
