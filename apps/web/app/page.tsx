@@ -234,9 +234,11 @@ export default function Home() {
     let active = true;
     const authFailure = new URLSearchParams(window.location.search).get("authError");
     if (authFailure) {
-      const message = authFailure === "not-configured"
-        ? "Google sign-in is not configured. Add the OAuth client credentials and auth secrets to the Vercel projects."
-        : "Google sign-in could not be completed. Please try again.";
+      const message = authFailure === "google-not-configured"
+        ? "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the ai-universe Vercel project to enable Google sign-in."
+        : authFailure === "auth-not-configured"
+          ? "The auth signing secrets are missing from the Vercel projects. Check AUTH_SESSION_SECRET and AUTH_SHARED_SECRET."
+          : "Google sign-in could not be completed. Please try again.";
       setAuthError(message);
       window.history.replaceState({}, "", window.location.pathname);
     }

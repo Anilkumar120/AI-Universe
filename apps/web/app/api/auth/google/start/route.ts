@@ -6,18 +6,20 @@ const NONCE_COOKIE = "ai_universe_oauth_nonce";
 
 export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   const sessionSecret = process.env.AUTH_SESSION_SECRET?.trim();
+  const origin = appOrigin(request);
+  if (!clientId || !clientSecret) {
+    return NextResponse.redirect(new URL("/?authError=google-not-configured", origin));
+  }
   if (
-    !clientId
-    || !process.env.GOOGLE_CLIENT_SECRET?.trim()
-    || !process.env.AUTH_SHARED_SECRET?.trim()
+    !process.env.AUTH_SHARED_SECRET?.trim()
     || !sessionSecret
     || Buffer.byteLength(sessionSecret) < 32
   ) {
-    return NextResponse.redirect(new URL("/?authError=not-configured", appOrigin(request)));
+    return NextResponse.redirect(new URL("/?authError=auth-not-configured", origin));
   }
 
-  const origin = appOrigin(request);
   const state = newOAuthToken();
   const nonce = newOAuthToken();
   const callbackUrl = new URL("/api/auth/google/callback", origin).toString();

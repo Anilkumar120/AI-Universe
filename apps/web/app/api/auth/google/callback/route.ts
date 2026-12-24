@@ -25,9 +25,8 @@ export async function GET(request: NextRequest) {
   const nonce = request.cookies.get(NONCE_COOKIE)?.value;
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
-  if (!clientId || !clientSecret || !process.env.AUTH_SESSION_SECRET?.trim()) {
-    return failure(request, "not-configured");
-  }
+  if (!clientId || !clientSecret) return failure(request, "google-not-configured");
+  if (!process.env.AUTH_SESSION_SECRET?.trim()) return failure(request, "auth-not-configured");
   if (!code || !returnedState || !state || !nonce || !safeEqual(state, returnedState)) {
     return failure(request, "invalid-state");
   }
