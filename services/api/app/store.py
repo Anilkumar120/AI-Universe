@@ -64,14 +64,6 @@ def _initialize_schema(connection, postgres: bool) -> None:
             created_at TEXT NOT NULL
         )
     """)
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS daily_chat_usage (
-            owner_id TEXT NOT NULL,
-            usage_date TEXT NOT NULL,
-            request_count INTEGER NOT NULL,
-            PRIMARY KEY(owner_id, usage_date)
-        )
-    """)
     if postgres:
         connection.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS owner_id TEXT")
         connection.execute("ALTER TABLE conversations ADD COLUMN IF NOT EXISTS owner_id TEXT")
@@ -274,27 +266,3 @@ def user_owns_upload(file_id: str, owner_id: str) -> bool:
             "SELECT id FROM uploads WHERE id = ? AND owner_id = ?", (file_id, owner_id)
         ).fetchone()
         return row is not None
-
-
-def consume_chat_request(owner_id: str, daily_limit: int) -> int | None:
-    today = datetime.now(timezone.utc).date().isoformat()
-    with _lock, _database() as connection:
-        row = connection.execute(
-            "INSERT INTO daily_chat_usage(owner_id, usage_date, request_count) VALUES (?, ?, 1) "
-            "ON CONFLICT(owner_id, usage_date) DO UPDATE "
-            "SET request_count = daily_chat_usage.request_count + 1 "
-            "WHERE daily_chat_usage.request_count < ? RETURNING request_count",
-            (owner_id, today, daily_limit),
-        ).fetchone()
-        return int(row["request_count"]) if row else None
-
-
-def chat_usage(owner_id: str, daily_limit: int) -> dict:
-    today = datetime.now(timezone.utc).date().isoformat()
-    with _lock, _database() as connection:
-        row = connection.execute(
-            "SELECT request_count FROM daily_chat_usage WHERE owner_id = ? AND usage_date = ?",
-            (owner_id, today),
-        ).fetchone()
-        used = int(row["request_count"]) if row else 0
-    return {"used": used, "limit": daily_limit, "remaining": max(0, daily_limit - used), "date": today}

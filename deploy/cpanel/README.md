@@ -48,9 +48,11 @@ Deploy only `apps/web` to Vercel (Root Directory: `apps/web`). Add server-side e
 
 The value must be the public HTTPS URL where the cPanel Python app is mounted. Do not use `127.0.0.1` or `localhost` in Vercel settings. Redeploy after changing environment variables.
 
-On the API host, also configure `AUTH_SHARED_SECRET` and `DAILY_CHAT_LIMIT=5`. Register `https://your-frontend-domain.example.com/api/auth/google/callback` as an authorized Google OAuth redirect URI.
+On the API host, configure the same `AUTH_SHARED_SECRET`. Register `https://your-frontend-domain.example.com/api/auth/google/callback` as an authorized Google OAuth redirect URI.
 
-For multi-user access, configure Google OAuth on the frontend and the same random `AUTH_SHARED_SECRET` in the frontend and API environments. Also set `AUTH_SESSION_SECRET` (at least 32 random bytes) on the frontend, `DAILY_CHAT_LIMIT=5` on the API, and add the exact frontend callback URL to the Google OAuth client. The app verifies the user session at the Next.js proxy and scopes conversations, jobs, uploads and generated asset routes to that account. The frontend keeps the API bearer token server-side.
+For multi-user access, configure Google OAuth on the frontend and the same random `AUTH_SHARED_SECRET` in the frontend and API environments. Also set `AUTH_SESSION_SECRET` (at least 32 random bytes) on the frontend and add the exact frontend callback URL to the Google OAuth client. The app verifies the user session at the Next.js proxy and scopes conversations, jobs, uploads and generated asset routes to that account. Chat and coding requests have no daily request cap; availability depends on the configured model server and its resources. The frontend keeps the API bearer token server-side.
+
+To enable local-model chat, set `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, and (when required) `LOCAL_LLM_API_KEY` in the **API host's** Python App environment, then restart the app. A `.env` file on your PC does not configure cPanel or Vercel. The model endpoint must be reachable from the API host over a protected connection; `127.0.0.1` only works when the model runs on the same host.
 
 For a Vercel-hosted FastAPI option, create a separate Vercel project from the same GitHub repository with Root Directory `services/api`. Connect a PostgreSQL integration such as Neon to that API project and let it provide `DATABASE_URL`; the API uses SQLite only when `DATABASE_URL` is empty. The frontend Vercel project still needs the API project's HTTPS URL and matching bearer token. Do not use the local Docker URL (`localhost:5432`) in Vercel. Uploads/generated assets remain local and background rendering is in-process, so this database setup does not by itself enable persistent serverless media generation.
 

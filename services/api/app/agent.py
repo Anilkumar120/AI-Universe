@@ -35,8 +35,11 @@ async def chat(message: str, mode: str = "chat", history: list[dict] | None = No
     if not base or not configured_model:
         return {
             "reply": (
-                "AI Agent backend is connected, but no local language model is configured yet. "
-                "Set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL in the project root .env file. "
+                "The AI backend is connected, but no language model is configured on its "
+                "FastAPI server. Set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL in the API "
+                "deployment environment, then redeploy. A .env file on your PC does not "
+                "configure a remote server; the model URL must be reachable from that server. "
+                "If the model endpoint is protected, configure LOCAL_LLM_API_KEY there too. "
                 "No hosted AI API is called."
             ),
             "model": None,

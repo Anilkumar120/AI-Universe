@@ -85,7 +85,7 @@ class StoreTests(unittest.TestCase):
             ))
             self.assertFalse((Path(temp_dir) / "should-not-use.sqlite3").exists())
 
-    def test_records_are_isolated_by_owner_and_quota_is_atomic(self):
+    def test_records_are_isolated_by_owner(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with (
                 patch.object(store.settings, "database_url", ""),
@@ -105,11 +105,6 @@ class StoreTests(unittest.TestCase):
                 self.assertFalse(store.user_owns_upload("file-a.png", "user-b"))
                 self.assertTrue(store.user_owns_upload("file-a.png", "user-a"))
                 self.assertEqual(store.get_conversation(conversation["id"], "user-a")["messages"], [message])
-
-                self.assertEqual([store.consume_chat_request("user-a", 5) for _ in range(5)], [1, 2, 3, 4, 5])
-                self.assertIsNone(store.consume_chat_request("user-a", 5))
-                self.assertEqual(store.chat_usage("user-a", 5)["remaining"], 0)
-                self.assertEqual(store.consume_chat_request("user-b", 5), 1)
 
     def test_existing_unowned_records_are_migrated_but_not_exposed(self):
         with tempfile.TemporaryDirectory() as temp_dir:

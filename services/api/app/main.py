@@ -17,7 +17,7 @@ from .schemas import (ChatRequest, JobRequest, ConversationCreate, ConversationM
 from .agent import chat, _model_ids
 from .generation import generation_capabilities, submit_generation_job, refresh_comfyui_job, open_comfyui_asset
 from .store import (
-    chat_usage, consume_chat_request, create_conversation, create_job, create_message,
+    create_conversation, create_job, create_message,
     delete_conversation, get_conversation, get_job, list_conversations, list_jobs,
     register_upload, update_message, user_owns_upload,
 )
@@ -87,7 +87,16 @@ async def agent_status():
     base = settings.local_llm_base_url.rstrip("/")
     configured_model = settings.local_llm_model.strip()
     if not base or not configured_model:
-        return {"configured": False, "reachable": False, "message": "Set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL in project root .env."}
+        return {
+            "configured": False,
+            "reachable": False,
+            "message": (
+                "No language model is configured on the FastAPI server. Set "
+                "LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL in the API deployment environment "
+                "and redeploy. A .env file on your PC does not configure a remote server; "
+                "the model URL must be reachable from the API server."
+            ),
+        }
     models_url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
     headers = {}
     api_key = (settings.local_llm_api_key or "").strip()
@@ -147,12 +156,6 @@ async def generation_status():
 
 @app.post("/api/agent/chat", tags=["agent"], dependencies=[Depends(require_api_token)])
 async def agent_chat(body: ChatRequest, user_id: str = Depends(require_user)):
-    used = consume_chat_request(user_id, settings.daily_chat_limit)
-    if used is None:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Daily chat and coding limit reached ({settings.daily_chat_limit} requests). Try again after UTC midnight.",
-        )
     try:
         result = await chat(body.message, mode=body.mode, history=[turn.model_dump() for turn in body.history])
         return result if isinstance(result, dict) and "reply" in result else {"reply": str(result)}
@@ -163,7 +166,7 @@ async def agent_chat(body: ChatRequest, user_id: str = Depends(require_user)):
 
 @app.get("/api/agent/usage", dependencies=[Depends(require_api_token)])
 async def agent_usage(user_id: str = Depends(require_user)):
-    return chat_usage(user_id, settings.daily_chat_limit)
+    return {"unlimited": True, "limit": None, "remaining": None}
 
 
 @app.post("/api/jobs", dependencies=[Depends(require_api_token)])

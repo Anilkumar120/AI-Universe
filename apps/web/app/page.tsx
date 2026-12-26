@@ -13,7 +13,6 @@ type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5" | "4:3";
 type QualityPreset = "sd" | "hd" | "full-hd" | "hdr-style";
 type ApiStatus = { configured?: boolean; reachable?: boolean; configured_model?: string; message?: string };
 type UserSession = { id: string; email: string; name: string };
-type DailyUsage = { used: number; limit: number; remaining: number; date: string };
 type Capabilities = { engine?: string; engine_mode?: string; cpu_enabled?: boolean; reachable?: boolean; providers?: { openai_images?: boolean; gemini_video?: boolean }; modes?: Record<string, { workflow_configured?: boolean; cpu_ready?: boolean; hosted_ready?: boolean; ready?: boolean }>; note?: string };
 type GeneratedAsset = { media_type: string; filename: string; asset_path?: string; subfolder?: string; type?: string };
 type Job = { id: string; kind: string; status: string; prompt: string; progress?: number; error?: string | null; queue_number?: number | null; engine?: string; result?: { assets?: GeneratedAsset[]; prompt_id?: string; engine?: string; note?: string } | null };
@@ -191,7 +190,6 @@ export default function Home() {
   const [user, setUser] = useState<UserSession | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
-  const [dailyUsage, setDailyUsage] = useState<DailyUsage | null>(null);
   const [prompt, setPrompt] = useState("");
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -281,8 +279,6 @@ export default function Home() {
     void refreshStatus();
     void (async () => {
       try {
-        const usage = await api<DailyUsage>("agent/usage");
-        setDailyUsage(usage);
         const data = await api<{ items: Conversation[] }>("conversations");
         setConversations(data.items || []);
         if (data.items?.length) {
@@ -501,7 +497,6 @@ export default function Home() {
         const data = await api<{ reply: string; model?: string }>("agent/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: cleanPrompt, mode: target === "code" ? "code" : "chat", history: previousHistory }) });
         const assistantMessage = await saveMessage(conversationId, { role: "assistant", content: data.reply, mode: target, model: data.model });
         setMessages((current) => [...current, assistantMessage]);
-        setDailyUsage(await api<DailyUsage>("agent/usage"));
       }
       await refreshConversations(); setReferenceFile(null); setAudioFile(null);
       setGenerationMode(isVideoRequest ? "text-to-video" : "text-to-image");
@@ -560,7 +555,6 @@ export default function Home() {
       setMessages([]);
       setConversations([]);
       setActiveConversationId(null);
-      setDailyUsage(null);
     } catch {
       setError("Could not sign out. Please try again.");
     }
@@ -575,7 +569,6 @@ export default function Home() {
       <p>Sign in with Google to keep your conversations and creations private to your account.</p>
       {authError && <p className="authError">{authError}</p>}
       <a className="googleSignIn" href="/api/auth/google/start"><span aria-hidden="true">G</span> Continue with Google</a>
-      <small>Chat and coding include a limit of five requests per account each day.</small>
     </section>
   </main>;
 
@@ -595,7 +588,7 @@ export default function Home() {
     </aside>
 
     <section className="mainPanel">
-      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || "Local AI"}</span>{dailyUsage && <span className="usageIndicator">{dailyUsage.remaining}/{dailyUsage.limit} chat requests left today</span>}<span className="accountEmail">{user.email}</span><button className="signOutButton" type="button" onClick={() => void signOut()}>Sign out</button></div></header>
+      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || "Local AI"}</span><span className="usageIndicator">Unlimited chat</span><span className="accountEmail">{user.email}</span><button className="signOutButton" type="button" onClick={() => void signOut()}>Sign out</button></div></header>
 
       <div className="conversationScroll">
         {messages.length === 0 ? <div className="welcome">

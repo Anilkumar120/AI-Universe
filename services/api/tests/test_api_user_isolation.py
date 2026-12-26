@@ -66,28 +66,38 @@ class ApiUserIsolationTests(unittest.TestCase):
         self.assertEqual(other_user_list.json()["items"], [])
         self.assertEqual(other_user_detail.status_code, 404)
 
-    def test_chat_quota_is_five_per_user_per_utc_day(self):
+    def test_agent_status_explains_remote_model_configuration(self):
+        with (
+            patch.object(main.settings, "local_llm_base_url", ""),
+            patch.object(main.settings, "local_llm_model", ""),
+        ):
+            response = self.client.get(
+                "/api/agent/status",
+                headers={"Authorization": "Bearer test-api-token"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("API deployment environment", response.json()["message"])
+        self.assertIn("reachable from the API server", response.json()["message"])
+
+    def test_chat_is_unlimited_and_usage_reports_unlimited(self):
         with patch("app.main.chat", new=AsyncMock(return_value={"reply": "ok"})):
-            for _ in range(5):
+            for _ in range(8):
                 response = self.client.post(
                     "/api/agent/chat",
                     headers=self.headers("google-user-a"),
                     json={"message": "Hello", "mode": "chat", "history": []},
                 )
                 self.assertEqual(response.status_code, 200)
-            limited = self.client.post(
-                "/api/agent/chat",
-                headers=self.headers("google-user-a"),
-                json={"message": "One more", "mode": "chat", "history": []},
-            )
             other_user = self.client.post(
                 "/api/agent/chat",
                 headers=self.headers("google-user-b"),
                 json={"message": "Hello", "mode": "chat", "history": []},
             )
+            usage = self.client.get("/api/agent/usage", headers=self.headers("google-user-a"))
 
-        self.assertEqual(limited.status_code, 429)
         self.assertEqual(other_user.status_code, 200)
+        self.assertEqual(usage.json(), {"unlimited": True, "limit": None, "remaining": None})
 
 
 if __name__ == "__main__":

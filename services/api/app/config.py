@@ -14,7 +14,6 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_auth_token: str = ""
     auth_shared_secret: str = ""
-    daily_chat_limit: int = 5
     local_llm_base_url: str = ""
     local_llm_model: str = ""
     local_llm_api_key: str = "not-needed"
