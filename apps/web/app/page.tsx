@@ -63,7 +63,7 @@ function detectMode(text: string): Mode {
   if (videoIntent) return "video";
   if (imageIntent) return "image";
   if (/\b(code|coding|program|programming|debug|typescript|javascript|python|react|next\.js|html|css|sql|powershell|api|function|class|component)\b|write\s+(code|a\s+program)|build\s+(an?\s+)?(app|website)|fix\s+(this\s+)?(bug|error)|create\s+(an?\s+)?(app|website)/.test(value)) return "code";
-  if (/^(what|why|how|when|where|who|which|explain|tell me|search|find|look up|define|translate|summari[sz]e|can you|could you|would you|do you|does|is there|i want to know|kya|kyun|kaise|kab|kahan|batao|samjhao|hello|hi|hey|thanks|thank you|namaste|salam)\b|[?؟]/.test(value)) return "chat";
+  if (/^(what|why|how|when|where|who|which|explain|tell me|search|find|look up|define|translate|summari[sz]e|can you|could you|would you|do you|does|is there|i want to know|kya|kyun|kaise|kab|kahan|batao|samjhao|hello|helo|hlo|hi|hii+|hy|hey|he+y+|thanks|thank you|namaste|salam)\b|[?؟]/.test(value)) return "chat";
   return "image";
 }
 
