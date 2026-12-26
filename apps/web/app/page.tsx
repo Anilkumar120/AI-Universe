@@ -37,6 +37,9 @@ type BrowserSpeechWindow = Window & {
   webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
 };
 
+const LOCAL_DEV_AUTH_ENABLED =
+  process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_LOCAL_DEV_AUTH === "true";
+
 const MODES: { id: Mode; label: string; glyph: string }[] = [
   { id: "auto", label: "Auto", glyph: "✦" }, { id: "chat", label: "Chat", glyph: "◌" },
   { id: "code", label: "Coding", glyph: "{ }" }, { id: "image", label: "Image", glyph: "▧" },
@@ -235,7 +238,7 @@ export default function Home() {
       const message = authFailure === "google-not-configured"
         ? "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the ai-universe Vercel project to enable Google sign-in."
         : authFailure === "auth-not-configured"
-          ? "The auth signing secrets are missing from the Vercel projects. Check AUTH_SESSION_SECRET and AUTH_SHARED_SECRET."
+          ? "Authentication signing secrets are missing. Check AUTH_SESSION_SECRET and AUTH_SHARED_SECRET."
           : "Google sign-in could not be completed. Please try again.";
       setAuthError(message);
       window.history.replaceState({}, "", window.location.pathname);
@@ -425,6 +428,10 @@ export default function Home() {
     speechRecognitionRef.current?.stop();
     const detected = mode === "auto" ? detectMode(cleanPrompt) : mode;
     const target: Mode = mode === "auto" && referenceFile && detected === "chat" ? "image" : detected;
+    if ((target === "chat" || target === "code") && !agentReady) {
+      setError(agentStatus?.message || "The language model is not ready. Check the API deployment configuration.");
+      return;
+    }
     const requestedGenerationMode: GenerationMode = mode === "auto"
       ? (target === "image" ? (referenceFile ? "image-to-image" : "text-to-image")
         : target === "video" || target === "cartoon" ? (referenceFile ? "image-to-video" : "text-to-video") : generationMode)
@@ -523,19 +530,29 @@ export default function Home() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not delete conversation."); }
   }
 
-  const agentReady = !!agentStatus?.reachable;
+  const agentReady = agentStatus?.configured === true && agentStatus.reachable === true;
+  const detectedPromptMode = mode === "auto" ? detectMode(prompt) : mode;
+  const requiresLanguageModel = mode === "chat" || mode === "code"
+    || (mode === "auto" && !referenceFile && (detectedPromptMode === "chat" || detectedPromptMode === "code"));
+  const agentCanSend = !!agentStatus && (!requiresLanguageModel || agentReady);
   const rendererReady = !!capabilities?.reachable;
   const mediaStatusLabel = !agentStatus ? "Backend not connected" : capabilities?.engine_mode === "cpu" ? "Procedural preview only" : rendererReady ? "Media engine ready" : "AI media setup needed";
   const mediaStatusReady = rendererReady && capabilities?.engine_mode !== "cpu";
   const mediaStatusDetail = !agentStatus
-    ? "Chat, history and media need a public FastAPI backend configured with AGENT_API_URL in Vercel."
+    ? LOCAL_DEV_AUTH_ENABLED
+      ? "Start the local FastAPI service with scripts\\start-local.ps1."
+      : "Chat, history and media need a public FastAPI backend configured with AGENT_API_URL in Vercel."
     : capabilities?.engine_mode === "cpu"
     ? "CPU output is a low-fidelity motion preview."
     : capabilities?.providers?.openai_images || capabilities?.providers?.gemini_video
       ? "Hosted AI media is connected."
       : "Set backend provider keys for AI image/video.";
   const placeholder = !agentStatus
-    ? "Backend not connected. Connect AGENT_API_URL in Vercel to send prompts."
+    ? LOCAL_DEV_AUTH_ENABLED
+      ? "Local backend not connected. Start it with scripts\\start-local.ps1."
+      : "Backend not connected. Connect AGENT_API_URL in Vercel to send prompts."
+    : requiresLanguageModel && !agentReady
+      ? agentStatus.message || "The language model is not ready. Check the API deployment configuration."
     : mode === "code" ? "Ask me to build a website, debug code, write a Python script..." : mode === "image" ? "Describe the image you want to create or edit..." : mode === "video" ? "Describe the video, scene and motion..." : mode === "3d" ? "Describe a 3D scene, character, camera move and VFX..." : "Describe an image or video to create, or ask a question...";
 
   function chooseVideoStarter(starter: (typeof VIDEO_STARTERS)[number]) {
@@ -560,15 +577,30 @@ export default function Home() {
     }
   }
 
+  async function signInLocally() {
+    try {
+      const { user: localUser } = await readResponse<{ user: UserSession }>(
+        await fetch("/api/auth/local", { method: "POST" }),
+      );
+      setUser(localUser);
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Could not start a local session.");
+    }
+  }
+
   if (authChecking) return <main className="authGate"><section className="authCard"><span className="brandIcon">✦</span><h1>AI Creator Studio</h1><p>Checking your account…</p></section></main>;
   if (!user) return <main className="authGate">
     <section className="authCard">
       <span className="brandIcon">✦</span>
       <span className="studioEyebrow">AI CREATOR STUDIO</span>
       <h1>Your ideas, your private workspace.</h1>
-      <p>Sign in with Google to keep your conversations and creations private to your account.</p>
+      <p>{LOCAL_DEV_AUTH_ENABLED
+        ? "Local development session. Your conversations and model stay on this computer."
+        : "Sign in with Google to keep your conversations and creations private to your account."}</p>
       {authError && <p className="authError">{authError}</p>}
-      <a className="googleSignIn" href="/api/auth/google/start"><span aria-hidden="true">G</span> Continue with Google</a>
+      {LOCAL_DEV_AUTH_ENABLED
+        ? <button className="googleSignIn" type="button" onClick={() => void signInLocally()}>Continue locally</button>
+        : <a className="googleSignIn" href="/api/auth/google/start"><span aria-hidden="true">G</span> Continue with Google</a>}
     </section>
   </main>;
 
@@ -584,11 +616,11 @@ export default function Home() {
           <button className="deleteHistory" onClick={() => void deleteConversation(conversation.id)} title="Delete conversation" aria-label={`Delete ${conversation.title}`}>×</button>
         </div>)}
       </div>
-      <div className="sidebarBottom"><div className={agentReady ? "miniStatus" : "miniStatus offline"}><i/> Local AI {agentReady ? "online" : "offline"}</div><div className={mediaStatusReady ? "miniStatus" : "miniStatus offline"}><i/> {mediaStatusLabel}</div><small>{mediaStatusDetail}</small></div>
+      <div className="sidebarBottom"><div className={agentReady ? "miniStatus" : "miniStatus offline"}><i/> {agentReady ? "Local AI online" : agentStatus ? "Model setup needed" : "Backend offline"}</div><div className={mediaStatusReady ? "miniStatus" : "miniStatus offline"}><i/> {mediaStatusLabel}</div><small>{mediaStatusDetail}</small></div>
     </aside>
 
     <section className="mainPanel">
-      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || "Local AI"}</span><span className="usageIndicator">Unlimited chat</span><span className="accountEmail">{user.email}</span><button className="signOutButton" type="button" onClick={() => void signOut()}>Sign out</button></div></header>
+      <header className="chatTopbar"><button className="mobileHistoryButton" onClick={() => setHistoryOpen((value) => !value)}>☰</button><div className="topTitle"><b>{activeConversationId ? conversations.find((item) => item.id === activeConversationId)?.title || "Conversation" : "Creator studio"}</b><small>Chat · Image · Video · 3D + VFX · Coding</small></div><div className="topbarRight"><span className={agentReady ? "onlineDot" : "offlineDot"}/><span>{agentStatus?.configured_model || (agentReady ? "Local AI" : "Model setup needed")}</span><span className="usageIndicator">Unlimited chat</span><span className="accountEmail">{user.email}</span><button className="signOutButton" type="button" onClick={() => void signOut()}>Sign out</button></div></header>
 
       <div className="conversationScroll">
         {messages.length === 0 ? <div className="welcome">
@@ -621,6 +653,7 @@ export default function Home() {
       </div>
 
       <div className="composerWrap">
+        {agentStatus && !agentReady && <p className="rendererNote" role="status">Chat and coding are unavailable until a language model is configured. {agentStatus.message || "Check the API deployment configuration."}</p>}
         <form className="composer" onSubmit={send}>
           <div className="composerModes">{MODES.map((item) => <button key={item.id} type="button" className={mode === item.id ? "composerMode active" : "composerMode"} onClick={() => { setMode(item.id); if (item.id === "image") setGenerationMode("text-to-image"); if (item.id === "video" || item.id === "cartoon") setGenerationMode("text-to-video"); }}><span>{item.glyph}</span>{item.label}</button>)}</div>
           {(mode === "image" || mode === "video" || mode === "cartoon" || mode === "3d" || (mode === "auto" && (referenceFile || audioFile))) && <div className="mediaSettings">
@@ -643,7 +676,7 @@ export default function Home() {
           {referenceFile && referencePreviewUrl && <div className="composerReferencePreview"><img src={referencePreviewUrl} alt="Selected reference preview"/><div><b>{referenceFile.name}</b><small>Used only for this request when editing or animating an image. Previous chat attachments are not reused.</small></div><button type="button" onClick={() => { setReferenceFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }} aria-label="Remove reference image">×</button></div>}
           {audioFile && audioPreviewUrl && <div className="composerReferencePreview audioAttachment"><span className="audioBadge">♫</span><div><b>{audioFile.name}</b><small>Audio will be added as the MP4 soundtrack.</small><audio controls src={audioPreviewUrl} className="audioPreview"/></div><button type="button" onClick={() => { setAudioFile(null); if (audioInputRef.current) audioInputRef.current.value = ""; }} aria-label="Remove audio">×</button></div>}
           <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder={placeholder} rows={2} aria-label="Message AI Universe" disabled={!agentStatus}/>
-          <div className="composerBottom"><div className="attachGroup"><label className="attachButton" htmlFor="reference-image" title="Attach an optional reference image">＋ <span>Image</span></label><input ref={fileInputRef} id="reference-image" type="file" accept="image/*,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.bmp,.gif,.tif,.tiff,.ico,.avif,.heic,.heif" onChange={(event) => { const file = event.target.files?.[0] || null; if (file && file.size > 3.8 * 1024 * 1024) { setError("Images are limited to 3.8 MB through this deployment proxy. Supported: PNG, JPG/JPEG, WEBP, BMP, GIF, TIFF and ICO. HEIC/AVIF need optional server decoders."); event.target.value = ""; setReferenceFile(null); return; } setError(""); setReferenceFile(file); if (file && (mode === "auto" || mode === "chat")) { setMode("auto"); setGenerationMode("image-to-image"); } else if (file && mode === "image") setGenerationMode("image-to-image"); else if (file && (mode === "video" || mode === "cartoon")) setGenerationMode("image-to-video"); }}/><label className="attachButton" htmlFor="reference-audio" title="Attach an audio soundtrack">♫ <span>Audio</span></label><input ref={audioInputRef} id="reference-audio" type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac,.mp3,.wav,.m4a,.ogg,.flac" onChange={(event) => { const file = event.target.files?.[0] || null; if (file && file.size > 3.8 * 1024 * 1024) { setError("Audio attachments are limited to 3.8 MB through this deployment proxy."); event.target.value = ""; setAudioFile(null); return; } setError(""); setAudioFile(file); if (file && mode === "auto") { setMode("video"); setGenerationMode("text-to-video"); } }}/><button type="button" className={`attachButton voiceButton ${isListening ? "listening" : ""}`} onClick={toggleSpeechInput} disabled={busy} aria-label={isListening ? "Stop voice input" : "Start voice input"} aria-pressed={isListening} title={isListening ? "Stop voice input" : "Speak your prompt"}>{isListening ? "■" : "🎙"} <span>{isListening ? "Listening" : "Mic"}</span></button>{referenceFile && <small className="selectedFile">{referenceFile.name}</small>}{audioFile && <small className="selectedFile">{audioFile.name}</small>}</div><button className="sendButton" type="submit" disabled={busy || !prompt.trim() || !agentStatus} aria-label="Send message">{busy ? "…" : "↑"}</button></div>
+          <div className="composerBottom"><div className="attachGroup"><label className="attachButton" htmlFor="reference-image" title="Attach an optional reference image">＋ <span>Image</span></label><input ref={fileInputRef} id="reference-image" type="file" accept="image/*,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.bmp,.gif,.tif,.tiff,.ico,.avif,.heic,.heif" onChange={(event) => { const file = event.target.files?.[0] || null; if (file && file.size > 3.8 * 1024 * 1024) { setError("Images are limited to 3.8 MB through this deployment proxy. Supported: PNG, JPG/JPEG, WEBP, BMP, GIF, TIFF and ICO. HEIC/AVIF need optional server decoders."); event.target.value = ""; setReferenceFile(null); return; } setError(""); setReferenceFile(file); if (file && (mode === "auto" || mode === "chat")) { setMode("auto"); setGenerationMode("image-to-image"); } else if (file && mode === "image") setGenerationMode("image-to-image"); else if (file && (mode === "video" || mode === "cartoon")) setGenerationMode("image-to-video"); }}/><label className="attachButton" htmlFor="reference-audio" title="Attach an audio soundtrack">♫ <span>Audio</span></label><input ref={audioInputRef} id="reference-audio" type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac,.mp3,.wav,.m4a,.ogg,.flac" onChange={(event) => { const file = event.target.files?.[0] || null; if (file && file.size > 3.8 * 1024 * 1024) { setError("Audio attachments are limited to 3.8 MB through this deployment proxy."); event.target.value = ""; setAudioFile(null); return; } setError(""); setAudioFile(file); if (file && mode === "auto") { setMode("video"); setGenerationMode("text-to-video"); } }}/><button type="button" className={`attachButton voiceButton ${isListening ? "listening" : ""}`} onClick={toggleSpeechInput} disabled={busy} aria-label={isListening ? "Stop voice input" : "Start voice input"} aria-pressed={isListening} title={isListening ? "Stop voice input" : "Speak your prompt"}>{isListening ? "■" : "🎙"} <span>{isListening ? "Listening" : "Mic"}</span></button>{referenceFile && <small className="selectedFile">{referenceFile.name}</small>}{audioFile && <small className="selectedFile">{audioFile.name}</small>}</div><button className="sendButton" type="submit" disabled={busy || !prompt.trim() || !agentCanSend} aria-label="Send message">{busy ? "…" : "↑"}</button></div>
         </form>
         {capabilities?.note && <p className="rendererNote">{capabilities.note}</p>}
         <p className="composerNote">Choose a platform and aspect ratio for your output. Standard video exports MP4; browser 3D exports WebM. Long HD renders can take a long time; HDR-style is an SDR color grade, not true 10-bit HDR.</p>

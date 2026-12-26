@@ -29,6 +29,8 @@ Vercel hosts the dashboard and a small JSON/server-side proxy. The FastAPI servi
 
 The Next.js app performs Google OAuth with state and nonce validation, verifies Google's signed ID token, and issues an HTTP-only eight-hour session cookie. The browser never supplies a trusted user ID: the web proxy validates the session and signs a short-lived user identity for FastAPI using `AUTH_SHARED_SECRET`. Configure the exact same random secret in the frontend and API Vercel projects. FastAPI checks the service bearer token and signed user identity; conversation history, jobs and uploaded-file access are owner-scoped in PostgreSQL. Chat and coding have no per-account daily request cap; availability depends on the configured model server and its resources.
 
+For local development, set `LOCAL_DEV_AUTH=true` and `NEXT_PUBLIC_LOCAL_DEV_AUTH=true` in `apps/web/.env.local`. The “Continue locally” session route is available only in development mode, requires a same-origin request, and is not enabled in production. Set a random `AUTH_SESSION_SECRET` in `apps/web/.env.local` and use the same random `AUTH_SHARED_SECRET` in both the root `.env` and `apps/web/.env.local`. Start `scripts/start-local.ps1` in one PowerShell window; in a second, run `Set-Location apps/web` and `npm run dev -- --hostname 127.0.0.1`. Open `http://localhost:3000` and choose **Continue locally**.
+
 Configure these production variables:
 
 - Frontend Vercel project: `APP_URL=https://ai-universe-zeta.vercel.app`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_SESSION_SECRET` (at least 32 random bytes), and `AUTH_SHARED_SECRET`.

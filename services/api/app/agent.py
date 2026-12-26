@@ -29,6 +29,16 @@ def _model_ids(payload: dict) -> list[str]:
     return found
 
 
+def _model_urls(base: str) -> tuple[str, str]:
+    """Return chat-completions and model-list URLs for supported base URL formats."""
+    base = base.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base, base.rsplit("/chat/completions", 1)[0] + "/models"
+    if base.endswith("/v1"):
+        return f"{base}/chat/completions", f"{base}/models"
+    return f"{base}/v1/chat/completions", f"{base}/v1/models"
+
+
 async def chat(message: str, mode: str = "chat", history: list[dict] | None = None) -> dict:
     base = settings.local_llm_base_url.rstrip("/")
     configured_model = settings.local_llm_model.strip()
@@ -45,16 +55,7 @@ async def chat(message: str, mode: str = "chat", history: list[dict] | None = No
             "model": None,
         }
 
-    # Ensure callers may configure either /v1 or the full chat-completions URL.
-    if base.endswith("/chat/completions"):
-        chat_url = base
-        models_url = base.rsplit("/chat/completions", 1)[0] + "/models"
-    elif base.endswith("/v1"):
-        chat_url = f"{base}/chat/completions"
-        models_url = f"{base}/models"
-    else:
-        chat_url = f"{base}/v1/chat/completions"
-        models_url = f"{base}/v1/models"
+    chat_url, models_url = _model_urls(base)
 
     headers = {}
     api_key = (settings.local_llm_api_key or "").strip()

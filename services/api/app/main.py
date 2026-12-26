@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from PIL import Image, ImageOps
 from .config import settings
 from .schemas import (ChatRequest, JobRequest, ConversationCreate, ConversationMessageCreate, ConversationMessageUpdate)
-from .agent import chat, _model_ids
+from .agent import chat, _model_ids, _model_urls
 from .generation import generation_capabilities, submit_generation_job, refresh_comfyui_job, open_comfyui_asset
 from .store import (
     create_conversation, create_job, create_message,
@@ -97,7 +97,7 @@ async def agent_status():
                 "the model URL must be reachable from the API server."
             ),
         }
-    models_url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
+    _, models_url = _model_urls(base)
     headers = {}
     api_key = (settings.local_llm_api_key or "").strip()
     if api_key and api_key.lower() not in {"not-needed", "none", "null"}:
@@ -108,7 +108,11 @@ async def agent_status():
         if not response.is_success:
             return {"configured": True, "reachable": True, "base_url": base,
                     "configured_model": configured_model, "upstream_status": response.status_code,
-                    "upstream_body": response.text[:1200], "message": "Local model list endpoint returned an error."}
+                    "upstream_body": response.text[:1200],
+                    "message": (
+                        "The model server responded, but its model list endpoint returned an error. "
+                        "Chat will still try the configured model."
+                    )}
         payload = response.json()
         model_ids = _model_ids(payload) if isinstance(payload, dict) else []
         return {"configured": True, "reachable": True, "base_url": base,
